@@ -1,0 +1,54 @@
+#version 460
+// A periodic 3-D field. The red channel stores a five octave Perlin ridge,
+// the other channels store inverted Worley distances at three frequencies.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(set=0,binding=0,rgba8) uniform writeonly image3D volume;
+
+vec3 randomCell(ivec3 cell,int period) {
+    uvec3 h=uvec3(cell)&uint(period-1);
+    h=h*1664525u+1013904223u;
+    h.x+=h.y*h.z;
+    h.y+=h.z*h.x;
+    h.z+=h.x*h.y;
+    h^=h>>16;
+    h.x+=h.y*h.z;
+    h.y+=h.z*h.x;
+    h.z+=h.x*h.y;
+    return vec3(h>>8)/16777216.0;
+}
+float cellular(vec3 coord,int period) {
+    vec3 local=coord*period;
+    ivec3 cell=ivec3(floor(local));
+    vec3 f=fract(local);
+    float d=1.0;
+    for(int z=-1;z<=1;z++) for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
+        ivec3 offset=ivec3(x,y,z);
+        vec3 point=vec3(offset)+0.04+randomCell(cell+offset,period)*0.92;
+        vec3 v=point-f;
+        d=min(d,dot(v,v));
+    }
+    return 1.0-sqrt(d);
+}
+float perlin(vec3 coord,int period) {
+    vec3 local=coord*period;
+    ivec3 cell=ivec3(floor(local));
+    vec3 f=fract(local);
+    vec3 u=f*f*f*(f*(f*6.0-15.0)+10.0);
+    float n=0.0;
+    for(int z=0;z<2;z++) for(int y=0;y<2;y++) for(int x=0;x<2;x++) {
+        ivec3 offset=ivec3(x,y,z);
+        vec3 g=normalize(randomCell(cell+offset,period)-0.5);
+        vec3 corner=vec3(offset);
+        vec3 weight=mix(1.0-u,u,corner);
+        n+=dot(g,f-corner)*weight.x*weight.y*weight.z;
+    }
+    return n;
+}
+void main() {
+    ivec3 p=ivec3(gl_GlobalInvocationID);
+    vec3 coord=(vec3(p)+0.5)/vec3(imageSize(volume));
+    float base=0.5+0.74*perlin(coord,4)+0.37*perlin(coord,8)+0.185*perlin(coord,16)
+                  +0.0925*perlin(coord,32)+0.04625*perlin(coord,64);
+    imageStore(volume,p,vec4(base,cellular(coord,4),cellular(coord,8),cellular(coord,16)));
+}
+

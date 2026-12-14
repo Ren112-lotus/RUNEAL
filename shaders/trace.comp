@@ -1,0 +1,15 @@
+#version 460
+#include "trace_scene.glsl"
+#include "transport.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+void main() {
+    uvec2 id=gl_GlobalInvocationID.xy;
+    if(any(greaterThanEqual(id,tile.extent))) return;
+    uvec2 pixel=id+tile.origin;
+    uint index=id.x+id.y*tile.extent.x;
+    Pixel p=Pixel(vec4(0),vec4(0),vec4(0));
+    if(tile.start!=0u) p=imageOut[index];
+    for(uint i=0;i<tile.count;i++) integrate(pixel,tile.start+i,p);
+    imageOut[index]=p;
+}
+

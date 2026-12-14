@@ -1,0 +1,41 @@
+#version 460
+// Forward transport of sunlight, not a caustic texture animation. Refract
+// nine rays per cell and deposit their flux into horizontal depth slices.
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=2) uniform sampler2DArray slopes;
+layout(set=0,binding=3,r32ui) uniform uimage2DArray energy;
+layout(push_constant) uniform Water {
+    vec4 sun,wind;
+    uvec4 params;
+} water;
+const float size=512.0;
+void splat(ivec2 pixel,int layer,float amount) {
+    imageAtomicAdd(energy,ivec3(pixel&511,layer),uint(amount+0.5));
+}
+void main() {
+    vec3 sun=water.sun.xyz;
+    vec2 uv=(vec2(gl_GlobalInvocationID.xy)+0.5)/(size*3.0);
+    // The large scale surface normal is evaluated in the shading pass.
+    // The two short bands share a 6.72 metre repeat distance.
+    vec3 medium=textureLod(slopes,vec3(uv+0.5/size,1),0.0).xyz;
+    vec3 fine=textureLod(slopes,vec3(uv*7.0+0.5/size,2),1.15).xyz;
+    vec3 wave=(medium+fine)*water.wind.w;
+    vec3 n=normalize(vec3(-wave.x,1.0,-wave.y));
+    vec3 ray=refract(-sun,n,1.0/1.333);
+    vec3 flatRay=refract(-sun,vec3(0,1,0),1.0/1.333);
+    vec2 slope=ray.xz/max(0.41,-ray.y);
+    vec2 delta=slope+flatRay.xz/flatRay.y;
+    float projected=clamp(dot(n,sun)/max(0.001,n.y*sun.y),0.0,3.0);
+    for(int layer=0;layer<16;layer++) {
+        float depth=(layer+1)*0.225;
+        vec2 dest=(uv+(delta*depth+slope*wave.z)/6.72)*size-0.5;
+        ivec2 p=ivec2(floor(dest));
+        vec2 weight=fract(dest);
+        float photons=384.0*projected;
+        splat(p,layer,(1.0-weight.x)*(1.0-weight.y)*photons);
+        splat(p+ivec2(1,0),layer,weight.x*(1.0-weight.y)*photons);
+        splat(p+ivec2(0,1),layer,(1.0-weight.x)*weight.y*photons);
+        splat(p+ivec2(1,1),layer,weight.x*weight.y*photons);
+    }
+}
+

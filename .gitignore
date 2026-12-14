@@ -1,0 +1,11 @@
+/build*/
+/out/
+/captures/
+CMakeUserPresets.json
+.cache/
+.vs/
+.idea/
+*.user
+*.swp
+.DS_Store
+compile_commands.json

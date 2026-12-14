@@ -1,0 +1,35 @@
+# Stage a Windows player and the independent Vulkan photography executable.
+# PLAYER and PHOTO refer to the two built .exe files. Use a clean OUTPUT
+# directory for each package. No host tools other than CMake are required.
+cmake_minimum_required(VERSION 3.22)
+foreach(name PLAYER PHOTO OUTPUT)
+    if(NOT DEFINED ${name} OR "${${name}}" STREQUAL "")
+        message(FATAL_ERROR "Set -D${name} before -P cmake/PackageWindows.cmake")
+    endif()
+endforeach()
+get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+get_filename_component(OUTPUT "${OUTPUT}" ABSOLUTE)
+set(dir "${OUTPUT}/Hanagasumi")
+file(MAKE_DIRECTORY "${dir}/Studio")
+configure_file("${PLAYER}" "${dir}/Hanagasumi.exe" COPYONLY)
+configure_file("${PHOTO}" "${dir}/Studio/RunealPhoto.exe" COPYONLY)
+foreach(name Ultra Benchmark-Ultra)
+    configure_file("${root}/tools/windows/${name}.cmd" "${dir}/${name}.cmd"
+        @ONLY NEWLINE_STYLE CRLF)
+endforeach()
+foreach(name Flight Tour Sunset-4K Lily-4K)
+    configure_file("${root}/tools/windows/${name}.cmd" "${dir}/Studio/${name}.cmd"
+        @ONLY NEWLINE_STYLE CRLF)
+endforeach()
+file(READ "${root}/tools/windows/START-HERE.txt" instructions)
+string(ASCII 239 187 191 bom)
+string(REPLACE "\n" "\r\n" instructions "${instructions}")
+file(WRITE "${dir}/START-HERE.txt" "${bom}${instructions}")
+file(COPY "${root}/docs/images/" DESTINATION "${dir}/Gallery" FILES_MATCHING PATTERN "*.png")
+file(COPY "${root}/third_party/notices/" DESTINATION "${dir}/Notices")
+configure_file("${root}/examples/valley/fonts/OFL.txt" "${dir}/Notices/ZenOldMincho-OFL.txt" COPYONLY)
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf Hanagasumi-Windows-x64.zip --format=zip -- Hanagasumi
+    WORKING_DIRECTORY "${OUTPUT}" COMMAND_ERROR_IS_FATAL ANY)
+file(SHA256 "${OUTPUT}/Hanagasumi-Windows-x64.zip" digest)
+file(WRITE "${OUTPUT}/Hanagasumi-Windows-x64.sha256" "${digest}  Hanagasumi-Windows-x64.zip\n")
+message(STATUS "Windows package: ${OUTPUT}/Hanagasumi-Windows-x64.zip (${digest})")

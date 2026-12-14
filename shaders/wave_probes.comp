@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=64) in;
+layout(set=0,binding=2) uniform sampler2DArray sea;
+layout(std430,set=0,binding=5) buffer Probes { vec4 data[]; };
+layout(push_constant) uniform Parameters {
+    vec4 sun,wind;
+    uvec4 settings;
+} pc;
+
+#include "trace_math.glsl"
+#include "trace_noise.glsl"
+float waveClock() { return pc.wind.z; }
+vec4 sampleBand(vec2 uv,uint band,float lod) {
+    return textureLod(sea,vec3(uv,band),lod);
+}
+#include "lake_profile.glsl"
+
+// Orthogonal least-squares fit to the displaced interface under a circular
+// waterline. A log-spaced spectrum gives large objects much less roll than
+// small ones. Use the same time, phase and modulation as the optical surface.
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=pc.settings.w) return;
+    vec4 q=data[i];
+    float r=max(0.001f,q.z)*0.83f;
+    float pixel=r*0.123f;
+    vec3 center=lakeWaves(q.xy,pc.wind.w,pixel);
+    vec2 delta=vec2(0);
+    float h=0;
+    for(int j=0;j<8;j++) {
+        float a=j*TAU/8.0;
+        vec2 d=vec2(cos(a),sin(a));
+        float z=lakeWaves(q.xy+d*r,pc.wind.w,pixel).z;
+        delta+=d*z;
+        h+=z;
+    }
+    vec2 slope=delta/(4*r);
+    h=h*(0.75/8.0)+center.z*0.25;
+    data[i]=vec4(normalize(vec3(-slope.x,1,-slope.y)),h);
+}

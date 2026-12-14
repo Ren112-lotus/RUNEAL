@@ -1,0 +1,7 @@
+file(READ "${INPUT}" code HEX)
+file(READ "${CHARACTERS}" letters)
+string(STRIP "${letters}" letters)
+string(REGEX REPLACE "(..)" "0x\\1," bytes "${code}")
+string(REPEAT "0x..," 16 row)
+string(REGEX REPLACE "(${row})" "\\1\n" bytes "${bytes}")
+file(WRITE "${OUTPUT}" "#pragma once\n#include <cstdint>\nnamespace valley {\ninline constexpr auto letters=U\"${letters}\";\ninline constexpr std::uint8_t mincho[]={\n${bytes}\n};\n}\n")

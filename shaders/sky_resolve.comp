@@ -1,0 +1,33 @@
+#version 460
+// Suppress stochastic cloud quadrature noise before the panorama is
+// sampled by millions of paths. Cloud opacity guides the range filter,
+// including where a sunlit rim crosses a bright background.
+layout(set=0,binding=2) uniform sampler2D raw;
+layout(set=0,binding=3,rgba16f) uniform writeonly image2D resolved;
+layout(local_size_x=8,local_size_y=8) in;
+void main() {
+    ivec2 q=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size=textureSize(raw,0);
+    if(any(greaterThanEqual(q,size))) return;
+    vec4 center=texelFetch(raw,q,0);
+    vec4 sum=center;
+    float weight=1.0;
+    float energy=dot(center.rgb,center.rgb)+0.019;
+    if(q.y<size.y/2) {
+        for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++) {
+            if((x|y)==0) continue;
+            ivec2 p=q+ivec2(x,y);
+            p.x=(p.x+size.x)%size.x;
+            p.y=clamp(p.y,0,size.y-1);
+            vec4 v=texelFetch(raw,p,0);
+            vec4 delta=v-center;
+            float d=dot(delta.rgb,delta.rgb)/(energy+dot(v.rgb,v.rgb));
+            float difference=4.9*d+5.41*delta.a*delta.a;
+            float spatial=exp(-0.536*float(x*x+y*y));
+            float w=spatial/(1+difference*difference);
+            sum+=w*v;
+            weight+=w;
+        }
+    }
+    imageStore(resolved,q,vec4(max(sum.rgb/weight,vec3(0)),clamp(sum.a/weight,0,1)));
+}

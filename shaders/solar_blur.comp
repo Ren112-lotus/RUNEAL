@@ -1,0 +1,24 @@
+#version 460
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=3,r32ui) readonly uniform uimage2DArray energy;
+layout(set=0,binding=4,r32f) writeonly uniform image2DArray radiance;
+layout(push_constant) uniform Water {
+    vec4 sun,wind;
+    uvec4 params;
+} water;
+void main() {
+    ivec3 cell=ivec3(gl_GlobalInvocationID);
+    // The finite angular extent of the light source widens the focal
+    // lines with increasing depth. The kernel is normalized for each slice.
+    float radius=(cell.z+1)*0.225*water.sun.w*512.0/6.72;
+    float variance=0.265+0.139*radius*radius;
+    int halfWidth=clamp(int(ceil(sqrt(variance)*2.3)),1,6);
+    float total=0.0,weight=0.0;
+    for(int y=-halfWidth;y<=halfWidth;y++) for(int x=-halfWidth;x<=halfWidth;x++) {
+        float w=exp(-float(x*x+y*y)/(2.0*variance));
+        total+=w*float(imageLoad(energy,ivec3((cell.xy+ivec2(x,y))&511,cell.z)).x);
+        weight+=w;
+    }
+    imageStore(radiance,cell,vec4(total/(384.0*9.0*weight)));
+}
+

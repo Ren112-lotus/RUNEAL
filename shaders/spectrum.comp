@@ -1,0 +1,92 @@
+#version 460
+// Three overlapping bands of a directional gravity / capillary spectrum.
+// Two complex transforms carry elevation, curvature and both tangent slopes.
+// One work group transforms an entire line in shared memory.
+layout(local_size_x=128) in;
+layout(set=0,binding=0,rgba32f) uniform image2DArray scratch;
+layout(set=0,binding=1,rgba16f) writeonly uniform image2DArray result;
+layout(push_constant) uniform Water {
+    vec4 sun;     // xyz direction, w solar angular radius
+    vec4 wind;    // xy velocity, z time, w wave strength
+    uvec4 params; // seed, transform axis
+} water;
+const float PI=3.141592653589793;
+const float TAU=2.0*PI;
+const uint N=512;
+const float period[3]=float[3](47.04,6.72,0.96);
+shared vec4 line[N];
+
+uint hash(uint v) {
+    v^=v>>16; v*=0x7feb352du;
+    v^=v>>15; v*=0x846ca68bu;
+    return v^(v>>16);
+}
+float unit(uint v) {return (float(v>>8)+0.5)*(1.0/16777216.0);}
+vec2 complexProduct(vec2 a,vec2 b) {
+    return vec2(a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x);
+}
+vec2 gaussian(ivec2 id,uint band) {
+    uint key=water.params.x+uint(id.x)*0xc9012e21u+uint(id.y)*0x785653a9u+band*0x93955c71u;
+    float a=TAU*unit(hash(key));
+    float r=sqrt(-2.0*log(unit(hash(key+0x6bee339du))));
+    return r*vec2(cos(a),sin(a));
+}
+float directional(float d) {
+    return 0.073+1.075*pow(max(d,0.0),2.3)+0.083*pow(max(-d,0.0),2.0);
+}
+vec4 spectrum(ivec2 id,uint band) {
+    ivec2 k=(id+256)%512-256;
+    if(all(equal(k,ivec2(0))) || any(equal(k,ivec2(-256)))) return vec4(0);
+    float dk=TAU/period[band];
+    vec2 wave=vec2(k)*dk;
+    float w=length(wave);
+    float energy=1.0;
+    if(band>0) energy=smoothstep(17.0*pow(7.0,float(band-1)),24.0*pow(7.0,float(band-1)),w);
+    energy*=1.0-smoothstep(17.0*pow(7.0,float(band)),24.0*pow(7.0,float(band)),w);
+    if(energy<0.00001) return vec4(0);
+    float speed=length(water.wind.xy);
+    if(speed<0.0001) return vec4(0);
+    float scale=speed*speed/9.81;
+    float cosine=dot(water.wind.xy,wave)/(speed*w);
+    float k2=w*w;
+    // Wind energy at long wavelengths and dissipation due to surface
+    // tension at short wavelengths. dk accounts for the area of a bin.
+    float power=0.000256*energy*exp(-1.0/(k2*scale*scale)-k2*0.0000034)/(k2*k2);
+    float phase=water.wind.z*sqrt(w*(9.81+0.000074*k2));
+    vec2 rotation=vec2(cos(phase),-sin(phase));
+    vec2 left=complexProduct(gaussian(k,band),rotation)*sqrt(directional(cosine));
+    vec2 right=complexProduct(gaussian(-k,band),rotation)*sqrt(directional(-cosine));
+    vec2 height=(left+right*vec2(1,-1))*sqrt(0.5*power)*dk;
+    vec2 ih=vec2(-height.y,height.x);
+    return vec4(ih*wave.x-height*wave.y,height-ih*k2);
+}
+
+void main() {
+    uint lane=gl_LocalInvocationID.x;
+    uint row=gl_WorkGroupID.x,band=gl_WorkGroupID.y;
+    bool vertical=water.params.y!=0u;
+    for(uint x=lane;x<N;x+=128) {
+        uint inputIndex=bitfieldReverse(x)>>23;
+        line[x]=vertical?imageLoad(scratch,ivec3(row,inputIndex,band)):
+                         spectrum(ivec2(inputIndex,row),band);
+    }
+    barrier();
+    for(uint halfSpan=1u;halfSpan<N;halfSpan<<=1) {
+        for(uint pair=lane;pair<N/2;pair+=128) {
+            uint r=pair&(halfSpan-1);
+            uint i=2u*pair-r;
+            float angle=PI*float(r)/float(halfSpan);
+            vec2 rotation=vec2(cos(angle),sin(angle));
+            vec4 a=line[i],b=line[i+halfSpan];
+            b=vec4(complexProduct(b.xy,rotation),complexProduct(b.zw,rotation));
+            line[i]=a+b;
+            line[i+halfSpan]=a-b;
+        }
+        barrier();
+    }
+    for(uint x=lane;x<N;x+=128) {
+        if(vertical) imageStore(result,ivec3(row,x,band),line[x]);
+        else imageStore(scratch,ivec3(x,row,band),line[x]);
+    }
+}
+
